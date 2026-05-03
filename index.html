@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Pendulum Wave</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Courier New', monospace;
+            color: #f0f;
+            text-shadow: 0 0 5px #f0f;
+            cursor: pointer;
+        }
+        canvas { display: block; }
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(255,0,255,0.3);
+            backdrop-filter: blur(5px);
+            z-index: 100;
+            user-select: none;
+            width: 220px;
+        }
+        .controls h2 {
+            margin-bottom: 12px;
+            font-size: 16px;
+            color: #0ff;
+            text-shadow: 0 0 10px #0ff;
+        }
+        .control-group {
+            margin-bottom: 10px;
+        }
+        .control-group label {
+            display: block;
+            font-size: 10px;
+            color: #ff0;
+            margin-bottom: 4px;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #f0f;
+        }
+        .value-display {
+            float: right;
+            color: #fff;
+            font-weight: bold;
+            font-size: 11px;
+        }
+        .buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        button {
+            flex: 1;
+            padding: 8px;
+            background: transparent;
+            border: 1px solid #f0f;
+            color: #f0f;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 11px;
+            transition: all 0.2s;
+        }
+        button:hover {
+            background: rgba(255,0,255,0.1);
+            box-shadow: 0 0 10px rgba(255,0,255,0.3);
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .stats {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #0f0;
+            text-shadow: 0 0 8px #0f0;
+            font-size: 12px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(0,255,0,0.3);
+        }
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #888;
+            font-size: 12px;
+            text-align: center;
+            max-width: 500px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <div class="controls">
+        <h2>⏱️ NEON PENDULUM WAVE</h2>
+
+        <div class="control-group">
+            <label>Pendulum Count <span class="value-display" id="countVal">15</span></label>
+            <input type="range" id="pendulumCount" min="3" max="40" value="15">
+        </div>
+
+        <div class="control-group">
+            <label>Gravity <span class="value-display" id="gravityVal">1.00</span></label>
+            <input type="range" id="gravity" min="0.2" max="2" step="0.05" value="1">
+        </div>
+
+        <div class="control-group">
+            <label>Length Spread <span class="value-display" id="spreadVal">0.50</span></label>
+            <input type="range" id="lengthSpread" min="0.1" max="1.5" step="0.05" value="0.5">
+        </div>
+
+        <div class="control-group">
+            <label>Trail Fade <span class="value-display" id="fadeVal">0.03</span></label>
+            <input type="range" id="fade" min="0.005" max="0.2" step="0.005" value="0.03">
+        </div>
+
+        <div class="control-group">
+            <label>Color Cycle <span class="value-display" id="colorSpeedVal">0.5</span></label>
+            <input type="range" id="colorSpeed" min="0" max="2" step="0.1" value="0.5">
+        </div>
+
+        <div class="buttons">
+            <button id="pauseBtn">Pause</button>
+            <button id="randomBtn">Randomize</button>
+        </div>
+    </div>
+
+    <div class="stats">
+        <div>Period: <span id="period">--</span>s</div>
+        <div>FPS: <span id="fps">60</span></div>
+    </div>
+
+    <div class="instructions">
+        Multiple pendulums with slightly different lengths create wave patterns; click canvas to pause/resume • Watch the mesmerizing interference
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Controls
+        const countSlider = document.getElementById('pendulumCount');
+        const gravitySlider = document.getElementById('gravity');
+        const spreadSlider = document.getElementById('lengthSpread');
+        const fadeSlider = document.getElementById('fade');
+        const colorSpeedSlider = document.getElementById('colorSpeed');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const randomBtn = document.getElementById('randomBtn');
+
+        let width, height;
+        let pendulums = [];
+        let running = true;
+        let time = 0;
+        let hueCycle = 0;
+        let lastTime = 0;
+        let frameCount = 0;
+        let lastFpsTime = 0;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            initPendulums(); // re-init with new height
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        // Pendulum physics (small angle approximation: T = 2π√(L/g))
+        class Pendulum {
+            constructor(index, total) {
+                this.index = index;
+                this.recalc(total);
+                // Phase offset so they're not all aligned at start
+                this.theta0 = Math.PI / 2; // start at 90°
+                this.phase = 0;
+            }
+
+            recalc(total) {
+                // Base length such that longest pendulum fits screen
+                const maxLen = height * 0.45;
+                const spread = parseFloat(spreadSlider.value);
+                // Evenly spaced lengths from min to max based on spread factor
+                const minFactor = 1 - spread * 0.5;
+                const maxFactor = 1 + spread * 0.5;
+                const t = this.index / (total - 1 || 1);
+                const lengthFactor = minFactor + t * (maxFactor - minFactor);
+                this.length = maxLen * lengthFactor;
+                this.omega = Math.sqrt(parseFloat(gravitySlider.value) / this.length); // angular frequency
+                this.colorHue = (this.index / total) * 360;
+            }
+
+            update(dt) {
+                const g = parseFloat(gravitySlider.value);
+                // Recalc if gravity changed
+                this.omega = Math.sqrt(g / this.length);
+                // Phase accumulates: θ = θ0 cos(ω t + φ)
+                // We'll just use current time as phase offset from initial
+                this.phase = time * this.omega;
+            }
+
+            getPosition() {
+                const x = width / 2 + this.length * Math.sin(this.theta0 * Math.cos(this.phase));
+                const y = this.length * Math.cos(this.theta0 * Math.cos(this.phase));
+                return { x, y };
+            }
+
+            draw(ctx, globalHue) {
+                const pos = this.getPosition();
+                const hue = (this.colorHue + globalHue) % 360;
+                // Draw trail as arc along path (we could approximate by drawing arc segment)
+                // But simpler: draw pendulum bob with glow
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 6, 0, Math.PI*2);
+                ctx.fillStyle = `hsl(${hue}, 100%, 60%)`;
+                ctx.shadowBlur = 12;
+                ctx.shadowColor = ctx.fillStyle;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            drawArm(ctx, globalHue) {
+                const pos = this.getPosition();
+                const hue = (this.colorHue + globalHue) % 360;
+                ctx.beginPath();
+                ctx.moveTo(width/2, 0);
+                ctx.lineTo(pos.x, pos.y);
+                ctx.strokeStyle = `hsla(${hue}, 100%, 50%, 0.15)`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        function initPendulums() {
+            const count = parseInt(countSlider.value);
+            pendulums = [];
+            for (let i = 0; i < count; i++) {
+                pendulums.push(new Pendulum(i, count));
+            }
+        }
+
+        function adjustPendulumCount(target) {
+            const current = pendulums.length;
+            if (target > current) {
+                for (let i = current; i < target; i++) {
+                    pendulums.push(new Pendulum(i, target));
+                }
+            } else if (target < current) {
+                pendulums.splice(target);
+            }
+        }
+
+        function animate(timestamp) {
+            const delta = timestamp - lastTime || 16;
+            lastTime = timestamp;
+
+            frameCount++;
+            if (timestamp - lastFpsTime >= 1000) {
+                document.getElementById('fps').textContent = frameCount;
+                frameCount = 0;
+                lastFpsTime = timestamp;
+            }
+
+            // Fade background
+            const fade = parseFloat(fadeSlider.value);
+            ctx.fillStyle = `rgba(0, 0, 0, ${fade})`;
+            ctx.fillRect(0, 0, width, height);
+
+            // Update time
+            time += delta * 0.001;
+
+            // Update hue cycle
+            const colorSpeed = parseFloat(colorSpeedSlider.value);
+            hueCycle = (hueCycle + colorSpeed * delta * 0.01) % 360;
+
+            // Draw pivot point
+            ctx.beginPath();
+            ctx.arc(width/2, 0, 5, 0, Math.PI*2);
+            ctx.fillStyle = '#fff';
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = '#fff';
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // Update and draw pendulums
+            pendulums.forEach(p => {
+                p.update(delta);
+                p.drawArm(ctx, hueCycle);
+                p.draw(ctx, hueCycle);
+            });
+
+            // Show period of middle pendulum
+            if (pendulums.length > 0) {
+                const mid = pendulums[Math.floor(pendulums.length/2)];
+                const T = 2 * Math.PI / mid.omega;
+                document.getElementById('period').textContent = T.toFixed(2);
+            }
+
+            if (running) {
+                requestAnimationFrame(animate);
+            }
+        }
+
+        // Interactions
+        canvas.addEventListener('click', () => {
+            running = !running;
+            pauseBtn.textContent = running ? "Pause" : "Resume";
+            if (running) animate(0);
+        });
+
+        // UI updates
+        function updateDisplays() {
+            document.getElementById('countVal').textContent = countSlider.value;
+            document.getElementById('gravityVal').textContent = parseFloat(gravitySlider.value).toFixed(2);
+            document.getElementById('spreadVal').textContent = parseFloat(spreadSlider.value).toFixed(2);
+            document.getElementById('fadeVal').textContent = fadeSlider.value;
+            document.getElementById('colorSpeedVal').textContent = colorSpeedSlider.value;
+        }
+
+        const sliders = [countSlider, gravitySlider, spreadSlider, fadeSlider, colorSpeedSlider];
+        sliders.forEach(s => s.addEventListener('input', () => {
+            updateDisplays();
+            // Special handling
+            if (s === countSlider) adjustPendulumCount(parseInt(s.value));
+            if (s === gravitySlider || s === spreadSlider) initPendulums();
+        }));
+
+        randomBtn.addEventListener('click', () => {
+            countSlider.value = Math.floor(3 + Math.random() * 37);
+            gravitySlider.value = (0.2 + Math.random() * 1.8).toFixed(2);
+            spreadSlider.value = (0.1 + Math.random() * 1.4).toFixed(2);
+            fadeSlider.value = (0.005 + Math.random() * 0.195).toFixed(3);
+            colorSpeedSlider.value = (Math.random() * 2).toFixed(1);
+            updateDisplays();
+            initPendulums();
+        });
+
+        pauseBtn.addEventListener('click', () => {
+            running = !running;
+            pauseBtn.textContent = running ? "Pause" : "Resume";
+            if (running) animate(0);
+        });
+
+        // Init
+        updateDisplays();
+        initPendulums();
+        animate(0);
+    </script>
+</body>
+</html>
